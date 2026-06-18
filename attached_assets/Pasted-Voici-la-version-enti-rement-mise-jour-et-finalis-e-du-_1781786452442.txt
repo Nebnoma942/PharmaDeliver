@@ -1,0 +1,121 @@
+Voici la version entièrement mise à jour et finalisée du document de référence. Ce texte intègre désormais de façon transparente toutes les nouvelles règles de paiement séquestre, la vérification granulaire au comptoir, le routage dynamique par le même livreur, ainsi que ta politique commerciale stricte sur les écarts de prix et la sanctuarisation des frais de livraison.
+Tu peux copier-coller ce document et le transmettre directement à ton développeur pour remplacer l'ancienne version de **brief_technique_developpeur.docx**.
+# PharmaDeliver — Brief Technique Complet (Version Mise à Jour 2026)
+**Document de référence pour le développeur en charge du projet.**
+*Contient la vision, l'architecture, les flux métier sécurisés, les politiques financières et les spécifications techniques.*
+## 1. Vision du Projet & Modèle Économique
+PharmaDeliver est une plateforme de livraison de médicaments à domicile au Burkina Faso, avec un lancement initial à Ouagadougou.
+**Le point clé du modèle (Sans Friction) :** Les pharmacies partenaires ne gèrent aucune commande, n'installent aucune application et ne changent pas leurs habitudes de travail. La plateforme accède à leur stock et prix enregistrés en lecture seule. Le livreur se présente au comptoir les mains vides et l'officine traite l'opération comme une vente physique normale, le paiement étant géré de manière transparente en arrière-plan.
+## 2. Les 3 Interfaces
+Les 3 maquettes fonctionnelles existent en React (artifacts interactifs) et servent de spécification visuelle et fonctionnelle exacte. Chaque écran, bouton et flux doit être implémenté à l'identique (React Native pour le mobile, React web pour l'admin).
+ * **App Client :** Destinée aux acheteurs de médicaments (Maquette React/JSX fournie).
+ * **App Livreur :** Destinée aux livreurs indépendants de la flotte (Maquette React/JSX fournie).
+ * **Dashboard Admin :** Destiné au porteur de projet pour la gestion globale et financière (Maquette React/JSX fournie).
+## 3. Acteurs, Rôles et Données Financières
+### Client
+ * S'inscrit/se connecte par OTP SMS uniquement (pas de mot de passe).
+ * Recherche un médicament et voit les pharmacies partenaires à proximité.
+ * Ajoute au panier, saisit son adresse et paie l'intégralité (Médicaments + Livraison) via Mobile Money (Orange Money, Moov, Wave).
+ * Bénéficie d'un compteur livraisons_gratuites_disponibles dans son profil en cas d'incident logistique.
+ * Suit sa commande en temps réel via la position GPS du livreur.
+ * Valide la réception finale chez lui via une checklist produits et un code OTP SMS.
+### Livreur
+ * S'inscrit via un flux strict en 5 étapes avec upload de documents (CNIB, carte grise, assurance, photo véhicule, selfie).
+ * Reçoit ses missions assignées par l'admin ou en libre acceptation.
+ * **Sécurité financière :** Ne manipule aucun fonds liquide ou intermédiaire pour l'achat des médicaments.
+ * Sa position GPS (téléphone) est partagée en temps réel via WebSockets pendant toute la durée de la mission.
+ * Perçoit une commission fixe à **60% des frais de livraison initiaux** (verrouillée, non modifiable), augmentée d'un **Bonus Détour** si le parcours intègre plusieurs pharmacies.
+ * Paiement automatique groupé chaque lundi par virement Mobile Money.
+### Admin (Porteur de projet)
+ * Dashboard complet avec KPIs cliquables et gestion des alertes.
+ * Valide ou rejette (avec motif obligatoire) les dossiers d'inscription des livreurs.
+ * Gère la base de données des pharmacies : coordonnées GPS, horaires détaillés, dates de garde, et mise à jour manuelle des stocks/prix des médicaments.
+## 4. Flux Métier Sécurisé : "Séquestre, Vérification Granulaire et Routage"
+Ce flux remplace toute logique de manipulation de cash par le livreur et gère intelligemment les ruptures de stock au comptoir.
+```
+[1. COMMANDE & SÉQUESTRE]
+Le Client valide son panier et paie (Médicaments + Livraison) via CinetPay.
+L'argent est bloqué de manière sécurisée sur le compte de la plateforme.
+Le statut passe à EN_ATTENTE.
+                         ↓
+[2. ARRIVÉE DU LIVREUR]
+Le livreur est assigné et se rend à la Pharmacie A.
+Il demande physiquement les produits au pharmacien au comptoir.
+                         ↓
+[3. VERIFICATION PRODUIT PAR PRODUIT]
+Sur son application, le livreur coche obligatoirement [Présent] ou [Absent] devant CHAQUE produit.
+Il valide sa checklist.
+                         ↓
+       ┌─────────────────┴─────────────────┐
+       ▼                                   ▼
+[PRODUITS MARQUÉS PRÉSENTS]        [PRODUITS MARQUÉS ABSENTS]
+- Le backend calcule le sous-total.  - Les produits basculent au statut EN_RECHERCHE.
+- Notification asynchrone au client. - L'algorithme cherche la Pharmacie B partenaire
+- L'API CinetPay exécute un Payout    la plus proche disposant du stock.
+  immédiat du sous-total vers le    
+  compte Mobile Money de la          - SI TROUVÉE (Même prix / Distance raisonnable) :
+  Pharmacie A.                         L'application du livreur met à jour son 
+- Le pharmacien reçoit ses fonds       itinéraire en temps réel (Socket.IO) pour y 
+  et remet les produits au livreur.    récupérer le reste. Même livreur obligatoire.
+                                    
+                                     - SI INDISPONIBLE / PLUS CHÈRE / TROP LOIN :
+                                       La course pour ces produits est annulée.
+                                       Le client est remboursé de la valeur brute
+                                       de ces médicaments non trouvés.
+
+```
+### Étape Finale : Livraison au Client
+Une fois le parcours d'achat terminé (qu'il ait nécessité une ou plusieurs pharmacies), le livreur se dirige vers le client.
+ * L'application cliente affiche un badge informatif transparent : *"Optimisation de votre commande : le livreur récupère vos produits dans plusieurs pharmacies partenaires"* pour justifier les mouvements sur la carte.
+ * La remise des colis s'effectue via la double validation obligatoire : Checklist cochée par l'utilisateur + saisie du code OTP SMS reçu par le client au moment de sa commande initiale.
+## 5. Politique Strictes d'Annulation et Règles Financières
+ * **Sanctuarisation des Frais de Livraison :** Les frais de livraison perçus lors du paiement initial appartiennent définitivement à la plateforme et au livreur. **Ils ne sont jamais remboursés au client**, quel que soit le scénario, même si aucun produit n'a pu être trouvé en pharmacie. Cela garantit le dédommagement systématique du trajet et du carburant du livreur.
+ * **Scénario "Rupture Totale / Zéro Produit Trouvé" :** Si le livreur coche Absent pour l'intégralité des produits à la Pharmacie A et qu'aucune alternative n'est validée par l'algorithme :
+   1. La commande passe au statut ANNULE_LOGISTIQUE.
+   2. Le client est remboursé de la valeur exacte de ses médicaments (la livraison reste acquise à la plateforme).
+   3. Le backend incrémente le champ livraisons_gratuites_disponibles de +1 dans le profil du client.
+   4. L'application affiche immédiatement un écran pop-up contextuel lui proposant de **recréer automatiquement la commande** avec les prix mis à jour des pharmacies disponibles, en appliquant une **réduction automatique de 30%** sur cette nouvelle commande pour assurer sa rétention.
+## 6. Modèle de Données (Entités Clés Prisma)
+Ajustements structurels à valider dans le schéma de la base de données :
+```prisma
+model Pharmacie {
+  id               String   @id @default(uuid())
+  nom              String
+  // ... coordonnées, horaires, garde[span_26](start_span)[span_26](end_span)
+  methode_paiement String   // "ORANGE_MONEY", "MOOV_MONEY" ou "WAVE"
+  numero_paiement  String   // Numéro de compte marchand de l'officine pour les Payouts
+  statut           String   @default("ACTIF")[span_27](start_span)[span_27](end_span)
+}
+
+model LigneCommande {
+  id            String   @id @default(uuid())
+  commande_id   String
+  medicament_id String
+  quantite      Int
+  prix_unitaire Float
+  statut_produit String  // "EN_ATTENTE", "PRESENT", "ABSENT", "ANNULE_RUPTURE"
+}
+
+model Client {
+  id                            String   @id @default(uuid())
+  telephone                     String   @unique[span_28](start_span)[span_28](end_span)
+  livraisons_gratuites_disponibles Int   @default(0)
+  // ... noms, adresses, favoris[span_29](start_span)[span_29](end_span)
+}
+
+```
+## 7. Stack Technique & Instructions de Déploiement
+| Composant | Choix Technique | Rôle / Précision |
+|---|---|---|
+| **App Mobile** | React Native (Expo) | Code unique pour les interfaces Client et Livreur. |
+| **Dashboard Admin** | React.js | Interface de contrôle web responsive. |
+| **Backend API** | Node.js + NestJS | **DÉJÀ FOURNI :** Le projet NestJS complet avec son schéma Prisma et Swagger est livré. Le développeur doit le déployer sans le réécrire. |
+| **Base de Données** | PostgreSQL (Supabase) | Stockage relationnel robuste des entités et états. |
+| **Passerelle Paiement** | API CinetPay | Encaisser le paiement global (Collect) et exécuter les virements partiels immédiats aux pharmacies (Payout). |
+| **SMS OTP** | Twilio | Gestion de l'authentification et envoi des codes de livraison. L'architecture du SmsService doit être modulaire pour permettre une migration facile vers un prestataire local (Afrique de l'Ouest) en phase 2. |
+| **Temps Réel & GPS** | Socket.IO (WebSocket) | Utilisé pour rafraîchir l'itinéraire du livreur instantanément lors des rebonds multi-pharmacies et pour le tracking client. En cas de baisse de débit réseau à Ouagadougou, le système doit basculer automatiquement sur un mode dégradé en *HTTP Polling* (requête toutes les 30 secondes). |
+| **Hébergement API** | Render | Environnement de déploiement cloud pour l'API NestJS. |
+## 8. Contraintes Techniques Non-Négociables pour le Développeur
+ 1. **Zéro modification côté pharmacie :** Tout repose sur la synchronisation asynchrone des paiements Mobile Money (API CinetPay) et la saisie rigoureuse de la checklist par le livreur.
+ 2. **Impossibilité de bypasser la checklist au comptoir :** L'application Livreur ne doit pas permettre de passer à l'étape suivante tant que chaque ligne de médicament n'a pas été explicitement cochée comme Présent ou Absent.
+ 3. **Algorithme de repli basé sur le temps réel :** Lors d'un aiguillage vers une Pharmacie B de secours, l'algorithme doit croiser la géolocalisation avec la table des horaires et dates_garde pour s'assurer que l'officine cible est bien ouverte à la minute précise de la réaffectation.

@@ -1,6 +1,6 @@
-# [Project name]
+# PharmaDeliver
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Plateforme de livraison de médicaments à domicile au Burkina Faso (lancement à Ouagadougou). Les clients commandent des médicaments, un livreur les achète physiquement en pharmacie et les livre à domicile.
 
 ## Run & Operate
 
@@ -19,27 +19,57 @@ _Replace the heading above with the project's name, and this line with one sente
 - Validation: Zod (`zod/v4`), `drizzle-zod`
 - API codegen: Orval (from OpenAPI spec)
 - Build: esbuild (CJS bundle)
+- Paiement : LigdiCash (collecte + payout vers Mobile Money burkinabé)
+- SMS OTP : Twilio (architecture modulaire pour migration vers opérateur local en phase 2)
+- Temps réel / GPS : Socket.IO — fallback automatique HTTP polling toutes les 30s si mauvais réseau
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/api-server/` — Backend Express API
+- `lib/db/` — Schéma Drizzle + migrations PostgreSQL
+- `lib/api-spec/` — Spec OpenAPI + hooks générés (Orval)
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- **Backend custom Express 5 + Drizzle** (pas NestJS) — compatible avec le workspace Replit actuel.
+- **Séquestre LigdiCash** — le client paie l'intégralité (médicaments + livraison) au moment de la commande. Le payout vers la pharmacie est déclenché immédiatement après validation de chaque produit au comptoir.
+- **Frais de livraison sanctuarisés** — jamais remboursés au client, quel que soit le scénario (protection économique du livreur).
+- **Routage multi-pharmacies par le même livreur** — en cas de rupture partielle, l'algo cherche une Pharmacie B dans un rayon de **5 km** (paramètre admin configurable). Même livreur obligatoire.
+- **Attribution de mission simultanée** — si 2 livreurs acceptent la même mission au même instant, attribution aléatoire (logique de lock backend).
+- **Ordonnance** — les médicaments nécessitant une ordonnance déclenchent un upload photo obligatoire par le client avant validation du panier.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+### Interfaces
+1. **App Client** (React Native / Expo) — recherche médicaments, commande, suivi GPS temps réel, confirmation OTP + checklist
+2. **App Livreur** (React Native / Expo) — inscription 5 étapes, missions, checklist comptoir, gains
+3. **Dashboard Admin** (React web) — KPIs, gestion commandes/livreurs/pharmacies, paiements hebdomadaires
+
+### Flux métier clé
+Client paie → séquestre LigdiCash → livreur assigné → vérification produit par produit au comptoir → payout pharmacie → livraison → double confirmation (checklist + OTP) → commission livreur (60% frais livraison)
+
+### Statuts commande
+`EN_ATTENTE` → `CONFIRMEE` → `EN_ROUTE_PHARMACIE` → `MEDICAMENTS_RECUPERES` → `EN_ROUTE_CLIENT` → `LIVRE`  
+(+ `ANNULE` possible avant `MEDICAMENTS_RECUPERES` | `ANNULE_LOGISTIQUE` si rupture totale)
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- Langue de communication : Français
+- Backend : Express 5 + Drizzle ORM (pas NestJS)
+- Paiement : LigdiCash (pas CinetPay)
+- Distance max Pharmacie B de secours : 5 km
+- Attribution mission simultanée : aléatoire
+- Médicaments sur ordonnance : upload photo de l'ordonnance obligatoire
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Ne jamais rembourser les frais de livraison, même en cas de rupture totale de stock.
+- Le bouton de confirmation livraison reste désactivé tant que tous les produits ne sont pas cochés ET que le code OTP n'est pas validé.
+- Le payout LigdiCash vers la pharmacie est déclenché produit par produit (pas en fin de commande).
+- Architecture SMS modulaire : `SmsService` avec provider swappable (Twilio en phase 1, opérateur local en phase 2).
+- Vérifier que la Pharmacie B de secours est bien **ouverte** au moment exact de la réaffectation (croiser horaires + dates_garde).
 
 ## Pointers
 
 - See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- Brief technique complet : `attached_assets/debtifing_technique_1781786848577.docx`
